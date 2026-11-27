@@ -310,7 +310,7 @@ async def get_chat_history(chat_id: str, limit: int = 20) -> List[Dict]:
         print(f"Error fetching history: {e}")
         return []
 
-async def check_user_exists(user_id: str) -> bool:
+async def check_user_exists(user_id: str):
     """Checks if a user exists in the WebSocketUsers table."""
     try:
         response = await dynamodb_client.get_item(
@@ -324,7 +324,7 @@ async def check_user_exists(user_id: str) -> bool:
         return (exists, user)
     except Exception as e:
         print(f"Error checking user existence: {e}")
-        return False
+        return (False, None)
     
 async def add_chat_to_user_list(user_id: str, chat_id: str):
     """

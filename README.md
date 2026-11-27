@@ -1,231 +1,245 @@
-# ⚡ AeroChat
+# Cloud-Native Real-Time Chat Application
 
-<div align="center">
+A high-performance, scalable WebSocket chat application built with **FastAPI** (Python) and deployed on **AWS ECS Fargate**.
 
-**High-Throughput, Cloud-Native Distributed Real-Time Chat Engine**
+This project serves as a comprehensive reference architecture for building modern, "Cloud-Native" real-time systems. It moves beyond simple monoliths by utilizing a fully serverless and managed AWS stack to handle authentication, persistence, container orchestration, and multi-node synchronization at scale.
 
-[![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=for-the-badge&logo=fastapi)](https://fastapi.tiangolo.com/)
-[![Python](https://img.shields.io/badge/Python-3.11+-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
-[![AWS ECS Fargate](https://img.shields.io/badge/AWS_ECS-Fargate-FF9900?style=for-the-badge&logo=amazonecs&logoColor=white)](https://aws.amazon.com/fargate/)
-[![Redis](https://img.shields.io/badge/Redis-ElastiCache-DC382D?style=for-the-badge&logo=redis&logoColor=white)](https://redis.io/)
-[![DynamoDB](https://img.shields.io/badge/Amazon-DynamoDB-4053D6?style=for-the-badge&logo=amazondynamodb&logoColor=white)](https://aws.amazon.com/dynamodb/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
+<img width="1200" height="800" alt="Code_Generated_Image" src="https://github.com/user-attachments/assets/18d5bb7d-0746-41b4-b3d7-2ef0d21a23a8" />
 
-<br/>
 
-<p align="center">
-  <b>AeroChat</b> is an enterprise-ready, distributed real-time messaging platform designed for high concurrency, sub-millisecond Pub/Sub delivery, and elastic horizontal auto-scaling on AWS.
-</p>
+## ☁️ Tech Stack & AWS Services
+This application leverages the full power of the AWS ecosystem. Here is how each service is utilized:
 
-</div>
+### ⚡ Compute & Networking
+* **Amazon ECS (Fargate)**: Runs the application containers without managing servers (Serverless compute).
+* **Application Load Balancer (ALB)**: Distributes WebSocket traffic, handles SSL termination, and routes requests to healthy containers.
 
----
+### 💾 Data & Storage
+* **Amazon DynamoDB**: A serverless NoSQL database used for storing user profiles, chat session metadata, and message history with single-digit millisecond latency.
+* **Amazon ElastiCache (Redis)**: Enables **horizontal scaling**. Acts as a Pub/Sub message broker to synchronize WebSocket messages across different Fargate containers.
+* **Amazon S3**: Secure object storage for uploading and serving chat images/files via Presigned URLs.
 
-## 📑 Table of Contents
+### 🔐 Security & Identity
+* **Amazon Cognito**: Manages user sign-up, sign-in, and OAuth2 authentication flows.
+* **AWS IAM**: Implements "Least Privilege" access control with granular roles for Task Execution (Infrastructure) and Task Roles (Application Logic).
+* **AWS Systems Manager (SSM) Parameter Store**: Securely manages environment variables and secrets (like DB keys and client secrets) without hardcoding them.
+
+### 🛠️ DevOps & CI/CD
+* **AWS CodeBuild**: Automates the compilation of the Docker image from the source code.
+* **Amazon ECR**: A private registry that stores the Docker images built by CodeBuild, ready for deployment to ECS.
+
+### 🏗️ Production Architecture Highlights
+* **Scalable WebSockets**: Utilizes Redis Pub/Sub to synchronize chat states across multiple ECS (Fargate) tasks, ensuring that users can communicate regardless of which container instance they are connected to.
+
+* **Secure Authentication**: Integrated AWS Cognito for robust user identity management and JWT-based authentication.
+
+* **Persistent Storage**: DynamoDB provides a high-performance, NoSQL backend for message history and user metadata.
+
+* **CI/CD Pipeline**: Fully automated deployments using AWS CodeBuild and S3, triggered by GitHub commits.
+
+> **Deploying to AWS?** See [DEPLOYMENT.md](DEPLOYMENT.md).
+
+## Table of Contents
 - [Overview](#-overview)
 - [Key Features](#-key-features)
-- [System Architecture](#-system-architecture)
-  - [Distributed WebSocket Flow](#distributed-websocket-flow)
-  - [Why FastAPI & Redis Pub/Sub?](#why-fastapi--redis-pubsub)
-- [Data Modeling (DynamoDB)](#-data-modeling-dynamodb)
+- [Architecture & Tech Stack](#-architecture--tech-stack)
+  - [Why FastAPI?](#why-fastapi)
+  - [Real-Time State Management (Redis)](#real-time-state-management-redis)
+  - [Database Schema (DynamoDB)](#database-schema-dynamodb)
 - [Cloud Infrastructure (AWS)](#-cloud-infrastructure-aws)
-  - [Component Breakdown](#component-breakdown)
-  - [Security & IAM Posture](#security--iam-posture)
+  - [Deployment (ECS + ALB)](#deployment-ecs--alb)
   - [CI/CD Pipeline](#cicd-pipeline)
+  - [Security & IAM](#security--iam)
+- [Prerequisites (AWS Setup)](#-prerequisites-aws-setup)
 - [Configuration](#-configuration)
-- [Local Development & Setup](#-local-development--setup)
-  - [Prerequisites](#prerequisites)
-  - [Setup with uv](#setup-with-uv)
-  - [Local Environment Flags](#local-environment-flags)
-- [Roadmap & Enhancements](#-roadmap--enhancements)
-- [License](#-license)
+- [Installation & Local Dev](#-installation--local-dev)
 
 ---
 
 ## 📖 Overview
-
-Standard WebSocket chat servers keep client connections and state inside the memory of a single container process. When traffic surges, horizontal scaling breaks because a user on **Server A** cannot message a recipient on **Server B**.
-
-**AeroChat** decouples active connection state from application logic:
-- **FastAPI** handles thousands of persistent full-duplex WebSocket connections per node.
-- **Amazon ElastiCache (Redis)** functions as a distributed cross-container Pub/Sub backbone.
-- **Amazon ECS (Fargate)** provides automated, serverless container orchestration behind an Application Load Balancer (ALB).
-- **Amazon DynamoDB & S3** provide single-digit millisecond state persistence and pre-signed media transfers.
-
----
+This application allows users to chat in real-time, share files, and manage their sessions securely. Unlike traditional monolithic chat apps, this solution is designed to be **stateless and horizontally scalable**. By decoupling the WebSocket connections from the application state (using Redis) and the data storage (using DynamoDB), the system can auto-scale containers based on load without dropping active connections.
 
 ## ✨ Key Features
-
-- ⚡ **Real-Time Bidirectional Messaging**: Low-latency communication over full-duplex WebSockets.
-- 🌐 **Elastic Multi-Node Scaling**: Effortless horizontal scale-out across Fargate tasks via Redis Pub/Sub channels.
-- 📁 **Zero-Load File Transfers**: Direct browser-to-S3 media upload and download via secure **AWS S3 Presigned URLs**.
-- 🛡️ **Enterprise Authentication**: User registration, login, and token issuance handled via **Amazon Cognito** (User Pools & Hosted UI).
-- 💾 **Sub-10ms History Persistence**: Conversation indexing and message storage backed by partitioned **Amazon DynamoDB** tables.
-- ⏱️ **Auto-Expiring Sessions**: Stateful tokens managed through DynamoDB **TTL (Time-To-Live)** keys without heavy JWT payload bloat.
-- 💎 **Tiered Access Control**: Built-in logic for membership quotas (Free tier rate limiting vs. Premium unlimited messaging).
+* **Real-Time Messaging**: Instant text delivery via WebSockets.
+* **File Sharing**: Secure upload/download of images and files (<2MB) using **Amazon S3 Presigned URLs**.
+* **Premium Membership**: Tiered system (Free vs. Premium) enforcing message limits and storage quotas.
+* **Secure Authentication**: OAuth2 flow integrated with **Amazon Cognito** (User Pools).
+* **Persistent History**: Chat history stored reliably in **DynamoDB**.
+* **Multi-Container Sync**: Users connected to different containers can chat seamlessly via **Redis Pub/Sub**.
 
 ---
 
-## 🏗 System Architecture
+## 🏗 Architecture & Tech Stack
 
-### Distributed WebSocket Flow
+### Why FastAPI?
+I chose **FastAPI** over Django or Flask for its native support for asynchronous programming (`async/await`). WebSockets require high-concurrency handling; FastAPI's underlying ASGI server (Uvicorn) handles thousands of concurrent connections efficiently with minimal overhead, making it the ideal choice for a Python-based real-time service.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Alice as Alice (Client A)
-    participant ALB as Application Load Balancer
-    participant NodeA as ECS Task 1 (FastAPI)
-    participant Redis as ElastiCache (Redis Pub/Sub)
-    participant NodeB as ECS Task 2 (FastAPI)
-    participant DDB as Amazon DynamoDB
-    actor Bob as Bob (Client B)
+### Real-Time State Management (Redis)
+In an ECS Fargate environment, containers are ephemeral. A user connected to `Container A` cannot directly speak to a user on `Container B`.
+* **Solution**: **Amazon ElastiCache (Redis)**.
+* **Strategy**: I use a Pub/Sub mechanism. When a user sends a message, if the recipient is not on the *current* container, the message is published to a Redis channel. All containers listen to this channel and route the message to the correct connected client.
 
-    Alice->>ALB: WebSocket Connect (wss://)
-    ALB->>NodeA: Upgrade Connection
-    Bob->>ALB: WebSocket Connect (wss://)
-    ALB->>NodeB: Upgrade Connection
+### Database Schema (DynamoDB)
+I use **Amazon DynamoDB** for its single-digit millisecond latency and serverless scaling. The data model uses **4 Tables** designed for access patterns:
 
-    Note over Alice,NodeA: Alice sends message to Bob
-    Alice->>NodeA: {"action": "send_message", "recipient": "Bob", "content": "Hello!"}
-    
-    par Async Persistence & Broadcast
-        NodeA->>DDB: Save Message to ChatMessages
-        NodeA->>Redis: PUBLISH chat_channel {"to": "Bob", "from": "Alice", "msg": "Hello!"}
-    end
+#### 1. `WebSocketUsers` (Profiles & Limits)
+* **PK**: `user_id` (String)
+* **Purpose**: Stores user configurations, premium status, and throttling counters.
+* **Key Attributes**:
+    * `active_chat_ids`: List of chat IDs the user belongs to (e.g., `["userA_userB", "userA_userC"]`).
+    * `message_count`: Integer for rate limiting free users.
+    * `is_premium`: Boolean flag.
 
-    Redis-->>NodeB: Broadcast payload to subscriber
-    NodeB->>Bob: WebSocket Frame: {"from": "Alice", "content": "Hello!"}
-```
+#### 2. `ChatSessions` (Inbox Metadata)
+* **PK**: `chat_id` (String, format: `UserA::CHAT::UserB`)
+* **Purpose**: Represents a "Room" and serves the inbox preview.
+* **Key Attributes**:
+    * `last_message_content`: Preview text (e.g., "See you there!").
+    * `last_message_timestamp`: ISO 8601 timestamp for sorting.
+    * `user_ids`: List of participants.
 
-### Why FastAPI & Redis Pub/Sub?
-* **Async Concurrency**: FastAPI leverages Python's `asyncio` and the ASGI standard (Uvicorn), maintaining persistent TCP connections with minimal CPU and memory footprints.
-* **Stateless Multi-Container Routing**: In an ECS Fargate cluster, tasks scale dynamically. Redis ensures that every node only needs to listen to a shared message bus to route incoming messages to its locally connected sockets.
+#### 3. `ChatMessages` (History)
+* **PK**: `chat_id`
+* **SK**: `timestamp` (ISO 8601)
+* **Purpose**: Stores individual messages.
+* **Key Attributes**:
+    * `message_type`: "text" or "file".
+    * `content`: The message text or the S3 Key (for files).
 
----
-
-## 💾 Data Modeling (DynamoDB)
-
-The database schema is purposefully split into four access-pattern-optimized DynamoDB tables:
-
-| Table Name | Partition Key (PK) | Sort Key (SK) | Description & Key Attributes |
-| :--- | :--- | :--- | :--- |
-| **`WebSocketUsers`** | `user_id` (String) | — | User profiles, membership tier (`is_premium`), message counters, and active chat lists. |
-| **`ChatSessions`** | `chat_id` (String: `UserA::CHAT::UserB`) | — | Inbox / room metadata, participant arrays, and last active preview snippet. |
-| **`ChatMessages`** | `chat_id` (String) | `timestamp` (ISO 8601) | Chronological chat history supporting ordered paginated queries. |
-| **`UserSessions`** | `session_id` (UUID) | — | Secure server-side sessions linked to Cognito tokens with automatic DynamoDB **TTL** expiration. |
+#### 4. `UserSessions` (Auth State)
+* **PK**: `session_id` (UUID from secure cookie)
+* **Purpose**: Manages authenticated sessions without massive JWTs in headers.
+* **Key Attributes**:
+    * `access_token`: The actual Cognito JWT.
+    * `ttl`: **Time-To-Live** timestamp. DynamoDB automatically deletes expired sessions, logging the user out.
 
 ---
 
-## ☁️ Cloud Infrastructure (AWS)
+## ☁ Cloud Infrastructure (AWS)
 
-```mermaid
-graph TD
-    Client[Web Browser / Mobile Client] -->|HTTPS / WSS| Route53[Amazon Route 53]
-    Route53 --> ALB[Application Load Balancer + ACM SSL]
-    
-    subgraph VPC [AWS VPC - Private Subnets]
-        ALB --> ECS1[ECS Fargate Task 1]
-        ALB --> ECS2[ECS Fargate Task 2]
-        
-        ECS1 <-->|Pub/Sub Sync| Redis[(Amazon ElastiCache Redis)]
-        ECS2 <-->|Pub/Sub Sync| Redis
-        
-        ECS1 --> Dynamo[(Amazon DynamoDB)]
-        ECS2 --> Dynamo
-    end
+### Deployment (ECS + ALB)
+The application runs on **Amazon ECS (Elastic Container Service)** with the **Fargate** launch type (serverless containers).
+* **Load Balancer**: An **Application Load Balancer (ALB)** sits in front of the ECS tasks. It terminates HTTPS (SSL) and forwards traffic to the containers.
+* **Domain & SSL**:
+    * Domain managed via **Route 53**.
+    * SSL Certificate provided by **AWS Certificate Manager (ACM)** attached to the ALB listener (Port 443).
 
-    Client -.->|Direct Upload via Presigned URL| S3[(Amazon S3 Bucket)]
-    Client <-->|OAuth2 Authentication| Cognito[Amazon Cognito User Pool]
-    
-    subgraph CI_CD [Deployment & Secrets]
-        SSM[AWS SSM Parameter Store] -.->|Inject Env| ECS1
-        SSM -.->|Inject Env| ECS2
-        CodeBuild[AWS CodeBuild] -->|Push Container| ECR[Amazon ECR]
-        ECR -->|Deploy| ECS1
-    end
-```
+### CI/CD Pipeline
+I use **AWS CodeBuild** to automate the build process.
+* **Source**: GitHub Repository.
+* **Build**: Docker image creation via `buildspec.yml`.
+* **Artifact**: Image pushed to **Amazon ECR** (Elastic Container Registry).
 
-### Component Breakdown
-* **Compute**: AWS ECS Fargate runs serverless Docker containers across multiple Availability Zones.
-* **Networking**: AWS ALB manages TLS termination, health-checks, and connection draining for WebSocket handshakes.
-* **Media Storage**: S3 handles media offloading; the server never buffers large binary files, issuing time-bounded Presigned PUT/GET URLs instead.
-* **Secrets**: Managed via **AWS Systems Manager (SSM) Parameter Store** under strict IAM policies.
+**Buildspec Overview:**
+1.  **Pre-build**: Log in to Amazon ECR.
+2.  **Build**: `docker build -t ...`
+3.  **Post-build**: `docker push ...`
 
-### Security & IAM Posture
-AeroChat enforces the principle of least privilege using separated IAM roles:
-1. **Task Execution Role**: Used by the ECS agent to pull Docker images from Amazon ECR and send container logs to Amazon CloudWatch.
-2. **Task Role**: Granular runtime application permissions:
-   - Scoped `dynamodb:*` actions restricted to the application's table ARNs.
-   - Restricted `s3:PutObject` and `s3:GetObject` on the chat media bucket.
-   - Cognito IDP read access for token verification.
+### Security & IAM
+I strictly follow the principle of least privilege using two distinct IAM roles:
+
+1.  **Task Execution Role** (The "Mover"):
+    * Permissions: Pull images from ECR, write logs to CloudWatch, and read **SSM Parameter Store** (for env vars).
+2.  **Task Role** (The "App"):
+    * Permissions: `dynamodb:PutItem/GetItem` (scoped to specific tables), `s3:PutObject/GetObject` (scoped to bucket), and `cognito-idp` access.
+
+**S3 Security**:
+* Files are private by default.
+* Users upload via **Presigned URLs** (generated by the backend).
+* **CORS** is configured on the bucket to allow the browser to fetch images directly.
 
 ---
+
+## 🛑 Prerequisites (AWS Setup)
+Before running the application locally, you must manually provision these resources in AWS as the local app connects to them directly:
+
+1.  **DynamoDB Tables**: Create the 4 tables (`WebSocketUsers`, `ChatSessions`, `ChatMessages`, `UserSessions`) with the correct Partition Keys.
+2.  **Amazon Cognito**:
+    * Create a User Pool and App Client.
+    * Whitelist `http://localhost:8000/authorize` in the "Allowed Callback URLs".
+3.  **Amazon S3**:
+    * Create a bucket and enable **CORS** to allow `localhost`.
+4.  **Redis**:
+    * Install Redis locally on your machine (or use a cloud instance if reachable).
+---
+
 
 ## 🔧 Configuration
 
-All credentials and dynamic configurations are resolved via AWS SSM Parameter Store in production, or environment variables in development:
+The application is configured using **AWS Systems Manager (SSM) Parameter Store** to keep secrets out of the codebase.
 
-| Variable | Description | Example / Default |
-| :--- | :--- | :--- |
-| `AWS_DEFAULT_REGION` | Target AWS region | `us-east-1` |
-| `COGNITO_USER_POOL_ID` | Amazon Cognito User Pool identifier | `us-east-1_xxxxxxxxx` |
-| `COGNITO_APP_CLIENT_ID` | App Client ID for authentication | `3n8bc...` |
-| `COGNITO_APP_CLIENT_SECRET`| App Client Secret for secure OAuth flows | `secret...` |
-| `COGNITO_DOMAIN` | Cognito Hosted UI domain prefix | `auth.yourdomain.com` |
-| `S3_BUCKET_NAME` | Dedicated S3 bucket for chat media | `aerochat-media-bucket` |
-| `REDIS_CLUSTER_ENDPOINT`| Redis endpoint URL (supports `rediss://`) | `localhost:6379` |
-| `SECRET_KEY` | Symmetric key for signing session cookies | Secure random string |
+**Required Environment Variables (Stored in SSM):**
+
+| Variable | Description |
+| :--- | :--- |
+| `AWS_DEFAULT_REGION` | Your AWS Region (e.g., `us-east-1`) |
+| `COGNITO_USER_POOL_ID` | User Pool ID from Cognito |
+| `COGNITO_APP_CLIENT_ID` | App Client ID from Cognito |
+| `COGNITO_APP_CLIENT_SECRET` | Client Secret for OAuth flow |
+| `COGNITO_DOMAIN` | Custom domain prefix for Cognito Hosted UI |
+| `S3_BUCKET_NAME` | Bucket for file uploads |
+| `REDIS_CLUSTER_ENDPOINT` | ElastiCache endpoint (use `rediss://` for SSL) |
+| `SECRET_KEY` | Key to encrypt session cookies |
 
 ---
 
-## 💻 Local Development & Setup
+## 💻 Installation & Local Dev
 
-### Prerequisites
-1. **Python 3.11+**
-2. **[uv](https://github.com/astral-sh/uv)** (recommended) or standard `pip`
-3. A running local or remote **Redis** instance (`redis://localhost:6379`)
-4. Access to provisioned AWS test resources (DynamoDB tables & Cognito pool)
+This project runs directly on Python for local development (no Docker required for the app server).
 
-### Setup with uv
+### 1. Prerequisites (AWS Setup)
+Before running the application locally, you must manually provision these resources in AWS as the local app connects to them directly:
+
+1.  **DynamoDB Tables**: Create the 4 tables (`WebSocketUsers`, `ChatSessions`, `ChatMessages`, `UserSessions`) with the correct Partition Keys.
+2.  **Amazon Cognito**:
+    * Create a User Pool and App Client.
+    * Whitelist `http://localhost:8000/authorize` in the "Allowed Callback URLs".
+3.  **Amazon S3**:
+    * Create a bucket and enable **CORS** to allow `localhost`.
+4.  **Redis**:
+    * Install Redis locally on your machine (or use a cloud instance if reachable).
+
+### 2. Installation
+Clone the repo and set up your Python environment:
 
 ```bash
-# 1. Clone the repository
-git clone git@github.com:adityaraj868/aerochat.git
-cd aerochat
+# Create Virtual Environment
+python -m venv venv
+source venv/bin/activate  # Windows: venv\Scripts\activate
 
-# 2. Create and activate a virtual environment with uv
-uv venv
-source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-
-# 3. Install dependencies
-uv pip install -r requirements.txt
-
-# 4. Start the development server
-uv run python main.py
+# Install Dependencies
+pip install -r requirements.txt
 ```
 
-*(Alternatively, standard pip: `pip install -r requirements.txt && python main.py`)*
+### 3. Manual Code Adjustments for Localhost
+Since local development runs on `HTTP` (not HTTPS) and `localhost`, you must manually update a few security settings in the code before running:
 
-### Local Environment Flags
-When developing locally over plain HTTP:
-* Ensure cookie flags in `main.py` (`secure=False`, `samesite="Lax"`) match non-HTTPS local environments.
-* Update `CONFIG.wsUrl` in `client.html` to point to `ws://localhost:8000/ws`.
+1.  **Disable Secure Cookies (`main.py`)**:
+    Locate the `/authorize` route. You must change `secure=True` to `False` so the browser accepts the cookie over HTTP.
+    ```python
+    response.set_cookie(
+        key="session_id",
+        value=str(session_id),
+        httponly=True,
+        max_age=3600,
+        samesite="Lax", # Change to 'Lax' for local testing
+        secure=False    # <--- CRITICAL: Change to False for localhost
+    )
+    ```
 
----
+2.  **Update Client Config (`client.html`)**:
+    Open `client.html` and manually verify or update the `CONFIG` object to match your local setup if the dynamic script doesn't detect it correctly.
+    ```javascript
+    const CONFIG = {
+        wsUrl: "ws://localhost:8000/ws", // Ensure this uses ws:// not wss://
+        bucketName: "your-actual-s3-bucket-name"
+    };
+    ```
 
-## 🚀 Roadmap & Enhancements
 
-- [x] Multi-node Redis Pub/Sub WebSocket synchronization
-- [x] Cognito OAuth2 + DynamoDB session storage
-- [x] S3 presigned URL direct file sharing
-- [ ] **Infrastructure as Code (IaC)**: Complete Terraform / OpenTofu modules for 1-click cloud provisioning
-- [ ] **Zero-Cost Local Emulation**: Native LocalStack integration with Docker Compose
-- [ ] **Event-Driven Media Processing**: Async thumbnail generation via S3 Event Notifications → AWS Lambda
-- [ ] **Observability**: OpenTelemetry instrumentation with AWS X-Ray and Prometheus metrics
+### 5. Run the Server
+Start the application using the entry point script:
 
----
-
-## 📄 License
-
-This project is licensed under the [MIT License](LICENSE).
+```bash
+python main.py
+```

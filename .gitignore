@@ -66,9 +66,7 @@ dmypy.json
 *.pydantic/
 
 # Docker
-*.dockerfile
 docker-compose.override.yml
-.dockerignore
 
 # Local development
 .env.local
