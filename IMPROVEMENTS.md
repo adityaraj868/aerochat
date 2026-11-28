@@ -35,6 +35,21 @@ Before adding new cloud infrastructure, understand the core mechanics that make 
 
 ---
 
+## ✅ Completed Enhancements: Production & Security Hardening (Shipped)
+
+The following critical stability, security, and cloud deployment improvements have been successfully implemented:
+
+- [x] **Strict Chat Membership Authorization**: Both the REST history API (`/api/chats/{chat_id}/messages`) and WebSocket message dispatch verify participant membership before returning data or forwarding messages.
+- [x] **Cognito Access Token Claims Verification**: RS256 token verification enforcing `token_use="access"`, `client_id`, expiration (`exp`), and issuer (`iss`).
+- [x] **Secure Attachment Downloads in History**: Dynamic S3 presigned URL generation for file attachments when loading message history.
+- [x] **S3 Upload Sandboxing**: File upload confirmation enforces prefix scoping (`uploads/{user_id}/`).
+- [x] **Cross-Site Scripting (XSS) Prevention**: Frontend client (`client.html`) escapes HTML entities across usernames, message content, and filenames.
+- [x] **Resilient Redis Pub/Sub**: Single-instance / standalone mode functions gracefully without throwing unhandled exceptions if Redis is unreachable.
+- [x] **Configurable Cookie Security**: Environment variable `COOKIE_SECURE` toggles HTTP-compatible cookies for local dev (`false`) vs. secure cookies for production HTTPS (`true`) without touching code.
+- [x] **Automated EC2 CloudFormation Deployment**: Production-grade stack provisioning single-host EC2 with Nginx, Let's Encrypt TLS (ACME IP certificate), and automated renewal timers.
+
+---
+
 ## Phase 1: Application & WebSocket Enhancements
 
 These additions elevate the functionality from a basic text exchange to a full modern chat application.
@@ -68,7 +83,7 @@ Currently, the application requires real AWS credentials and resources even for 
 Create a root `docker-compose.yml` containing:
 1. **LocalStack (`localstack/localstack:latest`)**: Emulates DynamoDB, S3, and Cognito locally.
 2. **Redis (`redis:7-alpine`)**: Local Pub/Sub broker.
-3. **App (`fastapi-chat-app`)**: Mounted with live code reloading.
+3. **App (`aerochat`)**: Mounted with live code reloading.
 4. **Init Script (`setup-localstack.sh`)**: Automatically executed on startup to create tables, buckets, and seeds test users.
 
 ### 2.2 Table & Bucket Automation
