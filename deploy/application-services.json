@@ -1,0 +1,228 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Aerochat demo application services. Set AppOrigin to the HTTPS application origin when hosting is ready.",
+  "Parameters": {
+    "AppOrigin": {
+      "Type": "String",
+      "Default": "http://localhost:8000",
+      "AllowedPattern": "http://localhost:[0-9]+|https://[A-Za-z0-9.-]+(:[0-9]+)?",
+      "Description": "Browser origin with no trailing slash."
+    }
+  },
+  "Resources": {
+    "WebSocketUsers": {
+      "Type": "AWS::DynamoDB::Table",
+      "Properties": {
+        "TableName": "WebSocketUsers",
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "user_id",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "user_id",
+            "KeyType": "HASH"
+          }
+        ]
+      }
+    },
+    "UserSessions": {
+      "Type": "AWS::DynamoDB::Table",
+      "Properties": {
+        "TableName": "UserSessions",
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "session_id",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "session_id",
+            "KeyType": "HASH"
+          }
+        ],
+        "TimeToLiveSpecification": {
+          "AttributeName": "ttl",
+          "Enabled": true
+        }
+      }
+    },
+    "ChatSessions": {
+      "Type": "AWS::DynamoDB::Table",
+      "Properties": {
+        "TableName": "ChatSessions",
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "chat_id",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "chat_id",
+            "KeyType": "HASH"
+          }
+        ]
+      }
+    },
+    "ChatMessages": {
+      "Type": "AWS::DynamoDB::Table",
+      "Properties": {
+        "TableName": "ChatMessages",
+        "BillingMode": "PAY_PER_REQUEST",
+        "AttributeDefinitions": [
+          {
+            "AttributeName": "chat_id",
+            "AttributeType": "S"
+          },
+          {
+            "AttributeName": "timestamp",
+            "AttributeType": "S"
+          }
+        ],
+        "KeySchema": [
+          {
+            "AttributeName": "chat_id",
+            "KeyType": "HASH"
+          },
+          {
+            "AttributeName": "timestamp",
+            "KeyType": "RANGE"
+          }
+        ]
+      }
+    },
+    "Attachments": {
+      "Type": "AWS::S3::Bucket",
+      "Properties": {
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "CorsConfiguration": {
+          "CorsRules": [
+            {
+              "AllowedOrigins": [
+                {
+                  "Ref": "AppOrigin"
+                }
+              ],
+              "AllowedMethods": [
+                "GET",
+                "PUT",
+                "HEAD"
+              ],
+              "AllowedHeaders": [
+                "*"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "UserPool": {
+      "Type": "AWS::Cognito::UserPool",
+      "Properties": {
+        "UserPoolName": {
+          "Ref": "AWS::StackName"
+        },
+        "UserPoolTier": "LITE",
+        "UsernameAttributes": [
+          "email"
+        ],
+        "AutoVerifiedAttributes": [
+          "email"
+        ],
+        "AdminCreateUserConfig": {
+          "AllowAdminCreateUserOnly": true
+        }
+      }
+    },
+    "UserPoolClient": {
+      "Type": "AWS::Cognito::UserPoolClient",
+      "Properties": {
+        "ClientName": {
+          "Ref": "AWS::StackName"
+        },
+        "UserPoolId": {
+          "Ref": "UserPool"
+        },
+        "GenerateSecret": true,
+        "AllowedOAuthFlowsUserPoolClient": true,
+        "AllowedOAuthFlows": [
+          "code"
+        ],
+        "AllowedOAuthScopes": [
+          "openid",
+          "email",
+          "phone"
+        ],
+        "SupportedIdentityProviders": [
+          "COGNITO"
+        ],
+        "CallbackURLs": [
+          {
+            "Fn::Sub": "${AppOrigin}/authorize"
+          }
+        ]
+      }
+    },
+    "UserPoolDomain": {
+      "Type": "AWS::Cognito::UserPoolDomain",
+      "Properties": {
+        "Domain": {
+          "Fn::Sub": "aerochat-${AWS::AccountId}-${AWS::Region}"
+        },
+        "UserPoolId": {
+          "Ref": "UserPool"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "CognitoDomain": {
+      "Value": {
+        "Fn::Sub": "https://${UserPoolDomain}.auth.${AWS::Region}.amazoncognito.com"
+      }
+    },
+    "AttachmentBucket": {
+      "Value": {
+        "Ref": "Attachments"
+      }
+    },
+    "CognitoUserPoolId": {
+      "Value": {
+        "Ref": "UserPool"
+      }
+    },
+    "CognitoAppClientId": {
+      "Value": {
+        "Ref": "UserPoolClient"
+      }
+    }
+  }
+}

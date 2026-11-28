@@ -18,6 +18,7 @@ class ConnectionManager:
     def __init__(self):
         # Stores a single WebSocket per connected user_id
         self.active_connections: Dict[str, WebSocket] = {}
+        self.redis_ready = False
         # Detect if it's a Redis Cluster or a single node
         if "clustercfg" in config.REDIS_CLUSTER_ENDPOINT:
             # RedisCluster handles topology and slot mapping automatically
@@ -38,9 +39,11 @@ class ConnectionManager:
         try:
             print(f"Connecting to Redis at: {config.REDIS_CLUSTER_ENDPOINT} ...")
             await self.redis.ping()
+            self.redis_ready = True
             print("✅ Redis connection successful!")
             return True
         except Exception as e:
+            self.redis_ready = False
             print(f"❌ Redis connection failed: {e}")
             return False
 
@@ -95,14 +98,15 @@ class ConnectionManager:
                 # The connection might be broken, clear it
                 self.disconnect(user_id)
                 return False
-        else:
+        elif self.redis_ready:
             # User not connected here, publish to Redis for other instances
             payload = json.dumps({
                 'target_user_id': user_id,
                 'message': message
             })
             await self.redis.publish("chat_broadcast", payload)
-        return True
+            return True
+        return False
 
     async def broadcast(self, message: str):
         """(Optional) Send a message to ALL connected users."""

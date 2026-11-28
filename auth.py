@@ -79,14 +79,18 @@ async def validate_cognito_token(token: str) -> Optional[User]:
             print(f"No matching key found for kid: {kid}")
             return None
 
-        # Decode and validate the token
+        # Cognito access tokens identify the app client in client_id, not aud.
+        if not config.COGNITO_APP_CLIENT_ID:
+            return None
         payload = jwt.decode(
             token,
             key_data,
             algorithms=['RS256'],
-            audience=config.COGNITO_APP_CLIENT_ID, # Validate audience (Client ID)
-            issuer=f"https://cognito-idp.{config.COGNITO_REGION}.amazonaws.com/{config.COGNITO_USER_POOL_ID}" # Validate issuer
+            issuer=f"https://cognito-idp.{config.COGNITO_REGION}.amazonaws.com/{config.COGNITO_USER_POOL_ID}",
+            options={"verify_aud": False, "require_exp": True, "require_iss": True},
         )
+        if payload.get("token_use") != "access" or payload.get("client_id") != config.COGNITO_APP_CLIENT_ID:
+            return None
         # Extract claims and create User
         user_id = payload.get('sub')
         if not user_id:
