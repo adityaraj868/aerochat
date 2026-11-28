@@ -1,0 +1,22 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ChatTables",
+      "Effect": "Allow",
+      "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:Query", "dynamodb:BatchGetItem"],
+      "Resource": [
+        "arn:aws:dynamodb:__REGION__:__ACCOUNT_ID__:table/WebSocketUsers",
+        "arn:aws:dynamodb:__REGION__:__ACCOUNT_ID__:table/ChatSessions",
+        "arn:aws:dynamodb:__REGION__:__ACCOUNT_ID__:table/ChatMessages",
+        "arn:aws:dynamodb:__REGION__:__ACCOUNT_ID__:table/UserSessions"
+      ]
+    },
+    {
+      "Sid": "ChatFiles",
+      "Effect": "Allow",
+      "Action": ["s3:PutObject", "s3:GetObject"],
+      "Resource": "arn:aws:s3:::__BUCKET__/uploads/*"
+    }
+  ]
+}

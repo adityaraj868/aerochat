@@ -65,7 +65,7 @@ async def lifespan(app: FastAPI):
 # Initialize FastAPI app with the lifespan manager
 app = FastAPI(title="WebSocket API with Cognito & AWS", lifespan = lifespan)
 
-app.add_middleware(SessionMiddleware, secret_key=config.SECRET_KEY, https_only=config.COOKIE_SECURE)
+app.add_middleware(SessionMiddleware, secret_key=config.SECRET_KEY, https_only=config.COOKIE_SECURE, same_site="lax")
 
 oauth = OAuth()
 oauth.register(
@@ -87,7 +87,7 @@ async def login(request: Request):
     Authlib generates a 'state' string and saves it in the SessionMiddleware cookie.
     """
     # Redirect to cognito user pool login page.
-    redirect_uri = request.url_for('authorize')
+    redirect_uri = f"{config.APP_BASE_URL}/authorize" if config.APP_BASE_URL else str(request.url_for('authorize'))
     return await oauth.cognito.authorize_redirect(request, redirect_uri)
 
 @app.get('/')
@@ -126,8 +126,8 @@ async def authorize(request: Request):
             value=str(session_id),
             httponly=True,             # Prevents JavaScript from reading it (security)
             max_age=3600,              # Expires in 1 hour (matches Cognito default)
-            samesite="lax",
-            secure=config.COOKIE_SECURE
+            samesite=config.COOKIE_SAMESITE,
+            secure=config.COOKIE_SECURE # set COOKIE_SECURE=false in .env for localhost
         )
         # Clean up old cookies if they exist
         response.delete_cookie("access_token")

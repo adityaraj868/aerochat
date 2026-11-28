@@ -1,0 +1,19 @@
+# Runs the chat app + a local Redis (for cross-process WebSocket pub/sub).
+# On EC2:  docker compose up -d --build
+# Port 80 on the host -> 8000 in the container (CloudFront origin talks HTTP on port 80).
+services:
+  app:
+    build: .
+    env_file: .env
+    environment:
+      REDIS_CLUSTER_ENDPOINT: redis://redis:6379
+    ports:
+      - "80:8000"
+    depends_on:
+      - redis
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]   # pub/sub only, nothing to persist
+    restart: unless-stopped

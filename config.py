@@ -7,8 +7,18 @@ import os
 MAX_FREE_MESSAGES = 50
 MAX_FREE_FILE_SIZE_MB = 2
 MAX_FREE_FILE_SIZE_BYTES = MAX_FREE_FILE_SIZE_MB * 1024 * 1024
-SECRET_KEY=os.environ.get("SECRET_KEY")
+SECRET_KEY = os.environ.get("SECRET_KEY")
+if not SECRET_KEY:
+    raise RuntimeError("SECRET_KEY environment variable is required (generate one with: openssl rand -hex 32)")
+
+# --- Public URL / cookie settings ---
+# APP_BASE_URL is the public https URL users open, e.g. https://d1234abcd.cloudfront.net
+# (no trailing slash). It is used to build the Cognito redirect URI so it is always
+# correct behind CloudFront/ALB. Leave empty for local dev (falls back to request URL).
+APP_BASE_URL = os.environ.get("APP_BASE_URL", "").rstrip("/")
+# Must be true in production (HTTPS). Set COOKIE_SECURE=false ONLY for http://localhost.
 COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "true").lower() == "true"
+COOKIE_SAMESITE = "none" if COOKIE_SECURE else "lax"
 
 # --- AWS Service Names ---
 DYNAMODB_WEBSOCKETS_USERS_TABLE = 'WebSocketUsers'

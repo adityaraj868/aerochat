@@ -37,6 +37,8 @@ This application leverages the full power of the AWS ecosystem. Here is how each
 
 * **CI/CD Pipeline**: Fully automated deployments using AWS CodeBuild and S3, triggered by GitHub commits.
 
+> **Deploying to AWS?** See [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ## Table of Contents
 - [Overview](#-overview)
 - [Key Features](#-key-features)
