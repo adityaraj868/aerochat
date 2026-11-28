@@ -1,0 +1,198 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Direct Aerochat HTTPS hosting on EC2 in Mumbai",
+  "Parameters": {
+    "HostAmi": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    }
+  },
+  "Resources": {
+    "PublicAddress": {
+      "Type": "AWS::EC2::EIP",
+      "Properties": {
+        "Domain": "vpc",
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "aerochat-demo-host"
+          }
+        ]
+      }
+    },
+    "WebTraffic": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "VpcId": "vpc-0adaef8dec10d0b4b",
+        "GroupDescription": "Aerochat HTTPS and ACME certificate validation",
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ]
+      }
+    },
+    "AppRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "AerochatRuntime",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "dynamodb:BatchGetItem",
+                    "dynamodb:GetItem",
+                    "dynamodb:PutItem",
+                    "dynamodb:Query",
+                    "dynamodb:UpdateItem"
+                  ],
+                  "Resource": [
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/WebSocketUsers"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/UserSessions"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/ChatSessions"
+                    },
+                    {
+                      "Fn::Sub": "arn:${AWS::Partition}:dynamodb:${AWS::Region}:${AWS::AccountId}:table/ChatMessages"
+                    }
+                  ]
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "cognito-idp:DescribeUserPoolClient",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:cognito-idp:${AWS::Region}:${AWS::AccountId}:userpool/ap-south-1_Zja4qKe2w"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::cf-templates-10fjl43jzu4cx-ap-south-1/2026-11-27T185529.816Zx14-template.json"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:PutObject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::aerochat-demo-attachments-o0gacy0hrzir/uploads/*"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "AppProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "AppRole"
+          }
+        ]
+      }
+    },
+    "AppServer": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "ImageId": {
+          "Ref": "HostAmi"
+        },
+        "InstanceType": "t3.small",
+        "IamInstanceProfile": {
+          "Ref": "AppProfile"
+        },
+        "SubnetId": "subnet-0c91b881162d6c18e",
+        "SecurityGroupIds": [
+          {
+            "Ref": "WebTraffic"
+          }
+        ],
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 1
+        },
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": 12,
+              "VolumeType": "gp3",
+              "DeleteOnTermination": true,
+              "Encrypted": true
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "aerochat-demo-host"
+          }
+        ],
+        "UserData": {
+          "Fn::Base64": {
+            "Fn::Sub": "#!/bin/bash\nset -Eeuo pipefail\nexec > >(tee /var/log/aerochat-bootstrap.log) 2>&1\nexport AWS_DEFAULT_REGION=ap-south-1\nsite_ip='${PublicAddress}'\npool='ap-south-1_Zja4qKe2w'\nclient='5qbdo76hrruo7kel9o1pslsnf'\n\ndnf install -y python3.11 python3.11-pip nginx\nuseradd --system --shell /sbin/nologin aerochat\ninstall -d -m 0755 /opt/aerochat\ncd /opt/aerochat\naws s3 cp 's3://cf-templates-10fjl43jzu4cx-ap-south-1/2026-11-27T185529.816Zx14-template.json' /tmp/aerochat-source.json\npython3.11 - <<'PY'\nimport base64, io, json, tarfile\nfrom pathlib import Path\n\ntemplate = json.loads(Path(\"/tmp/aerochat-source.json\").read_text())\nbuildspec = json.loads(template[\"Resources\"][\"BuildProject\"][\"Properties\"][\"Source\"][\"BuildSpec\"])\nbundle = base64.b64decode(buildspec[\"phases\"][\"pre_build\"][\"commands\"][0].split('\"')[3])\nexpected = {\"Dockerfile\", \"requirements.txt\", \"main.py\", \"config.py\", \"auth.py\",\n            \"aws_services.py\", \"connection_manager.py\", \"handler_messages.py\", \"client.html\"}\nwith tarfile.open(fileobj=io.BytesIO(bundle), mode=\"r:gz\") as archive:\n    files = archive.getmembers()\n    if {f.name for f in files} != expected or not all(f.isfile() for f in files):\n        raise ValueError(\"Unexpected source bundle contents\")\n    for f in files:\n        Path(f.name).write_bytes(archive.extractfile(f).read())\nPY\n\npython3.11 -m venv /opt/aerochat/venv\n/opt/aerochat/venv/bin/pip install --disable-pip-version-check -r requirements.txt\npython3.11 -m venv /opt/aerochat/certbot\n/opt/aerochat/certbot/bin/pip install --disable-pip-version-check 'certbot==5.4.0'\nclient_secret=\"$(aws cognito-idp describe-user-pool-client --user-pool-id \"$pool\" --client-id \"$client\" --query UserPoolClient.ClientSecret --output text)\"\ntest -n \"$client_secret\" && test \"$client_secret\" != None\numask 077\ncat > /etc/aerochat.env <<ENV\nCOGNITO_REGION=ap-south-1\nCOGNITO_USER_POOL_ID=$pool\nCOGNITO_APP_CLIENT_ID=$client\nCOGNITO_APP_CLIENT_SECRET=$client_secret\nS3_BUCKET_NAME=aerochat-demo-attachments-o0gacy0hrzir\nSECRET_KEY=$(python3.11 -c 'import secrets; print(secrets.token_hex(32))')\nCOOKIE_SECURE=true\nENV\nunset client_secret\numask 022\n\ncat > /etc/systemd/system/aerochat.service <<'UNIT'\n[Unit]\nDescription=Aerochat\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nUser=aerochat\nWorkingDirectory=/opt/aerochat\nEnvironmentFile=/etc/aerochat.env\nExecStart=/opt/aerochat/venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1\nRestart=on-failure\nNoNewPrivileges=true\nPrivateTmp=true\n\n[Install]\nWantedBy=multi-user.target\nUNIT\n\nsystemctl daemon-reload\nsystemctl enable --now aerochat.service\ntoken=\"$(curl -fsS -X PUT -H 'X-aws-ec2-metadata-token-ttl-seconds: 600' http://169.254.169.254/latest/api/token)\"\nfor attempt in $(seq 1 60); do\n    observed_ip=\"$(curl -fsS -H \"X-aws-ec2-metadata-token: $token\" http://169.254.169.254/latest/meta-data/public-ipv4 || true)\"\n    if [ \"$observed_ip\" = \"$site_ip\" ]; then break; fi\n    sleep 5\ndone\ntest \"$observed_ip\" = \"$site_ip\"\n\n/opt/aerochat/certbot/bin/certbot certonly --standalone --preferred-profile shortlived \\\n  --ip-address \"$site_ip\" --cert-name aerochat --non-interactive --agree-tos --register-unsafely-without-email\n\ncat > /etc/nginx/conf.d/aerochat.conf <<NGINX\nmap \\$http_upgrade \\$aerochat_connection {\n    default upgrade;\n    '' close;\n}\nserver {\n    listen 443 ssl;\n    server_name $site_ip;\n    ssl_certificate /etc/letsencrypt/live/aerochat/fullchain.pem;\n    ssl_certificate_key /etc/letsencrypt/live/aerochat/privkey.pem;\n    location / {\n        proxy_pass http://127.0.0.1:8000;\n        proxy_http_version 1.1;\n        proxy_set_header Host $site_ip;\n        proxy_set_header X-Forwarded-Proto https;\n        proxy_set_header X-Forwarded-For \\$remote_addr;\n        proxy_set_header Upgrade \\$http_upgrade;\n        proxy_set_header Connection \\$aerochat_connection;\n        proxy_read_timeout 1h;\n    }\n}\nNGINX\n\n# Leave port 80 free for standalone ACME renewals.\nif grep -Eq '^[[:space:]]*listen[[:space:]]+80([[:space:];]|$)' /etc/nginx/nginx.conf; then\n    sed -i -E 's/(listen[[:space:]]+)80([[:space:];])/\\18080\\2/; s/(listen[[:space:]]+\\[::\\]:)80([[:space:];])/\\18080\\2/' /etc/nginx/nginx.conf\nfi\nnginx -t\nsystemctl enable --now nginx\ncat > /etc/systemd/system/aerochat-cert-renew.service <<'UNIT'\n[Unit]\nDescription=Renew the Aerochat HTTPS certificate\n\n[Service]\nType=oneshot\nExecStart=/opt/aerochat/certbot/bin/certbot renew --quiet --deploy-hook \"systemctl reload nginx\"\nUNIT\ncat > /etc/systemd/system/aerochat-cert-renew.timer <<'UNIT'\n[Unit]\nDescription=Check the Aerochat TLS certificate twice daily\n\n[Timer]\nOnCalendar=*-*-* 00,12:00:00\nPersistent=true\n\n[Install]\nWantedBy=timers.target\nUNIT\nsystemctl daemon-reload\nsystemctl enable --now aerochat-cert-renew.timer\necho 'Aerochat bootstrap complete.'\n"
+          }
+        }
+      }
+    },
+    "AddressAssociation": {
+      "Type": "AWS::EC2::EIPAssociation",
+      "Properties": {
+        "AllocationId": {
+          "Fn::GetAtt": [
+            "PublicAddress",
+            "AllocationId"
+          ]
+        },
+        "InstanceId": {
+          "Ref": "AppServer"
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "SiteUrl": {
+      "Value": {
+        "Fn::Sub": "https://${PublicAddress}/"
+      }
+    }
+  }
+}

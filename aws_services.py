@@ -276,6 +276,17 @@ async def get_user_active_chats(user_id: str) -> List[Dict]:
         print(f"Error fetching active chats: {e}")
         return []
 
+async def get_chat_participant_ids(chat_id: str) -> set[str]:
+    response = await dynamodb_client.get_item(
+        TableName=config.DYNAMODB_CHATS_TABLE,
+        Key={"chat_id": {"S": chat_id}},
+        ProjectionExpression="user_ids",
+        ConsistentRead=True,
+    )
+    participants = response.get("Item", {}).get("user_ids", {}).get("L", [])
+    return {participant["S"] for participant in participants if "S" in participant}
+
+
 async def get_chat_history(chat_id: str, limit: int = 20) -> List[Dict]:
     """
     Fetches the last N messages for a chat_id using Query (reversed).

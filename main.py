@@ -7,9 +7,9 @@ import aiobotocore
 import json, requests
 from pydantic import BaseModel
 # import httpx # NEW: Needed for token exchange
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Depends, Request, Response
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, Depends, Request, Response
 from fastapi.responses import HTMLResponse, RedirectResponse,JSONResponse
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, suppress
 from authlib.integrations.starlette_client import OAuth
 from starlette.middleware.sessions import SessionMiddleware
 import asyncio
@@ -27,42 +27,40 @@ manager = ConnectionManager()
 # --- App Lifespan (for managing AWS clients) ---
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """
-    Handles startup and shutdown events.
-    This is the place to create and close the real AWS clients.
-    """
-    # This creates the AWS clients when the app starts
-    if not config.COGNITO_REGION:
-        print("Fatal: COGNITO_REGION not set. AWS clients cannot be initialized.")
-        # In a real app, you might want to raise an exception
-    else:
-        aws.dynamodb_client = await aws.aws_client_context('dynamodb', region_name=config.COGNITO_REGION).__aenter__()
-        aws.s3_client = await aws.aws_client_context('s3', region_name=config.COGNITO_REGION, 
-                                                    config=aiobotocore.config.AioConfig(signature_version='s3v4')).__aenter__()
-        print("Real AWS clients initialized.")
-    # We verify we can reach the cluster before starting the background listener.
-    redis_is_ready = await manager.check_redis_connection()
-    
-    redis_task = None
-    if redis_is_ready:
-        # Only start the background loop if Redis is actually reachable
-        redis_task = asyncio.create_task(manager.subscribe_to_channel())
-    else:
-        print("WARNING: Redis is NOT reachable. Chat will work locally but NOT across containers.")
+    """Keep AWS clients and the Redis listener alive while the app runs."""
+    try:
+        async with AsyncExitStack() as clients:
+            region = config.COGNITO_REGION
+            if region:
+                aws.dynamodb_client = await clients.enter_async_context(
+                    aws.aws_client_context("dynamodb", region_name=region)
+                )
+                aws.s3_client = await clients.enter_async_context(
+                    aws.aws_client_context(
+                        "s3",
+                        region_name=region,
+                        config=aiobotocore.config.AioConfig(signature_version="s3v4"),
+                    )
+                )
+            else:
+                print("COGNITO_REGION not set. AWS clients cannot be initialized.")
 
-    yield # The application runs here
-    
-    print("Application shutdown...")
-    
-    # 4. Cleanup
-    if aws.dynamodb_client:
-        await aws.dynamodb_client.__aexit__(None, None, None)
-    if aws.s3_client:
-        await aws.s3_client.__aexit__(None, None, None)
-    
-    # Cancel the Redis listener to stop the infinite loop
-    if redis_task:
-        redis_task.cancel()
+            redis_task = None
+            if await manager.check_redis_connection():
+                redis_task = asyncio.create_task(manager.subscribe_to_channel())
+            else:
+                print("WARNING: Redis is unreachable. Cross-container messaging is unavailable.")
+
+            try:
+                yield
+            finally:
+                if redis_task is not None:
+                    redis_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await redis_task
+    finally:
+        aws.dynamodb_client = None
+        aws.s3_client = None
 
 # Initialize FastAPI app with the lifespan manager
 app = FastAPI(title="WebSocket API with Cognito & AWS", lifespan = lifespan)
@@ -182,8 +180,34 @@ async def websocket_endpoint(
         while True:
             # Wait for a message from the client
             data_str = await websocket.receive_text()
-            data = json.loads(data_str)        
+            try:
+                data = json.loads(data_str)
+            except json.JSONDecodeError:
+                await websocket.send_json({"type": "error", "content": "Invalid message."})
+                continue
+            if not isinstance(data, dict):
+                await websocket.send_json({"type": "error", "content": "Invalid message."})
+                continue
             msg_type = data.get("type")
+            handler = FactoryHandler.get_instance_messages_type_handler(msg_type)
+            if handler is None:
+                await websocket.send_json({"type": "error", "content": "Unsupported message type."})
+                continue
+            chat_id = data.get("chat_id")
+            recipient_id = data.get("recipient_id")
+            if not isinstance(chat_id, str) or not chat_id or not isinstance(recipient_id, str):
+                await websocket.send_json({"type": "error", "content": "Invalid chat."})
+                continue
+            if recipient_id == user.user_id or not {user.user_id, recipient_id}.issubset(
+                await aws.get_chat_participant_ids(chat_id)
+            ):
+                await websocket.send_json({"type": "error", "content": "You cannot send messages to this chat."})
+                continue
+            if msg_type == "file_uploaded":
+                key = data.get("s3_key")
+                if not isinstance(key, str) or not key.startswith(f"uploads/{user.user_id}/"):
+                    await websocket.send_json({"type": "error", "content": "Invalid attachment."})
+                    continue
             
             # see if it's premium user and is allowed to send messages
             is_allowed_to_send = False
@@ -199,7 +223,7 @@ async def websocket_endpoint(
                 await manager.send_personal_message(json.dumps(err_msg), user.user_id)
                 continue # Skip processing this message
             # Handle the different kind of messages
-            valid, msg = await FactoryHandler.get_instance_messages_type_handler(msg_type).handle_message(
+            valid, msg = await handler.handle_message(
                 manager, user, data, aws = aws
             )
             if not valid:
@@ -212,9 +236,6 @@ async def websocket_endpoint(
     except WebSocketDisconnect:
         print(f"User {user.username} disconnected.")
         manager.disconnect(user.user_id)
-    except json.JSONDecodeError:
-        print(f"User {user.username} sent invalid JSON.")
-        # Don't disconnect, just ignore
     except Exception as e:
         print(f"An error occurred with {user.username}: {e}")
         manager.disconnect(user.user_id)
@@ -252,7 +273,12 @@ async def get_active_chats(user: User = Depends(get_current_user)):
 @app.get("/api/chats/{chat_id}/messages")
 async def get_chat_messages(chat_id: str, user: User = Depends(get_current_user)):
     """Returns last 20 messages for a room."""
+    if user.user_id not in await aws.get_chat_participant_ids(chat_id):
+        raise HTTPException(status_code=404, detail="Chat not found")
     history = await aws.get_chat_history(chat_id)
+    for message in history:
+        if message.get("type") == "file":
+            message["file_url"] = await aws.generate_presigned_download_url(message["content"])
     return history
 
 # Define the request body schema

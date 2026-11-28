@@ -1,0 +1,150 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "One temporary Aerochat image builder in Mumbai",
+  "Parameters": {
+    "BuilderAmi": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    }
+  },
+  "Resources": {
+    "BuilderSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "VpcId": "vpc-0adaef8dec10d0b4b",
+        "GroupDescription": "Temporary Aerochat image build. No inbound access."
+      }
+    },
+    "BuilderRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "Policies": [
+          {
+            "PolicyName": "BuildOnly",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "ecr:GetAuthorizationToken",
+                  "Resource": "*"
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "ecr:BatchCheckLayerAvailability",
+                    "ecr:InitiateLayerUpload",
+                    "ecr:UploadLayerPart",
+                    "ecr:CompleteLayerUpload",
+                    "ecr:PutImage",
+                    "ecr:BatchGetImage"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/aerochat-demo"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:GetObject",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::cf-templates-10fjl43jzu4cx-ap-south-1/2026-11-27T185529.816Zx14-template.json"
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:PutObject",
+                  "Resource": {
+                    "Fn::Sub": "arn:${AWS::Partition}:s3:::cf-templates-10fjl43jzu4cx-ap-south-1/aerochat-builder/build.log"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "BuilderProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "BuilderRole"
+          }
+        ]
+      }
+    },
+    "Builder": {
+      "Type": "AWS::EC2::Instance",
+      "Properties": {
+        "InstanceType": "t3.small",
+        "ImageId": {
+          "Ref": "BuilderAmi"
+        },
+        "IamInstanceProfile": {
+          "Ref": "BuilderProfile"
+        },
+        "InstanceInitiatedShutdownBehavior": "terminate",
+        "MetadataOptions": {
+          "HttpTokens": "required"
+        },
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "NetworkInterfaces": [
+          {
+            "AssociatePublicIpAddress": true,
+            "DeviceIndex": "0",
+            "GroupSet": [
+              {
+                "Ref": "BuilderSecurityGroup"
+              }
+            ],
+            "SubnetId": "subnet-0c91b881162d6c18e"
+          }
+        ],
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": 12,
+              "VolumeType": "gp3",
+              "DeleteOnTermination": true,
+              "Encrypted": true
+            }
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "aerochat-temporary-image-builder"
+          }
+        ],
+        "UserData": {
+          "Fn::Base64": {
+            "Fn::Sub": [
+              "#!/bin/bash\nset -Eeuo pipefail\nexec > >(tee /var/log/aerochat-image-build.log) 2>&1\nfinish() {\n    result=$?\n    echo \"Aerochat build exit status: $result\"\n    aws --region ap-south-1 s3 cp /var/log/aerochat-image-build.log 's3://${Bucket}/${LogKey}' || true\n    shutdown -h now\n}\ntrap finish EXIT\nshutdown -h +35\ndnf install -y docker\nsystemctl start docker\nmkdir -p /opt/aerochat-build\ncd /opt/aerochat-build\naws --region ap-south-1 s3 cp 's3://${Bucket}/${TemplateKey}' build-template.json\npython3 - <<'BUNDLE'\nimport base64, io, json, tarfile\nfrom pathlib import Path\ntemplate = json.loads(Path(\"build-template.json\").read_text())\nrecipe = json.loads(template[\"Resources\"][\"BuildProject\"][\"Properties\"][\"Source\"][\"BuildSpec\"])\nencoded = recipe[\"phases\"][\"pre_build\"][\"commands\"][0].split('\"')[3]\nexpected = {\"Dockerfile\", \"requirements.txt\", \"main.py\", \"config.py\", \"auth.py\",\n            \"aws_services.py\", \"connection_manager.py\", \"handler_messages.py\", \"client.html\"}\nwith tarfile.open(fileobj=io.BytesIO(base64.b64decode(encoded)), mode=\"r:gz\") as archive:\n    entries = archive.getmembers()\n    assert {entry.name for entry in entries} == expected and all(entry.isfile() for entry in entries)\n    for entry in entries:\n        Path(entry.name).write_bytes(archive.extractfile(entry).read())\nBUNDLE\nrm build-template.json\nregistry='${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com'\nimage=\"$registry/aerochat-demo:${ImageTag}\"\naws --region ap-south-1 ecr get-login-password | docker login --username AWS --password-stdin \"$registry\"\ndocker build --tag \"$image\" .\ndocker push \"$image\"\ndocker logout \"$registry\"\n",
+              {
+                "Bucket": "cf-templates-10fjl43jzu4cx-ap-south-1",
+                "TemplateKey": "2026-11-27T185529.816Zx14-template.json",
+                "LogKey": "aerochat-builder/build.log",
+                "ImageTag": "27aefcc2a42c56d2"
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}
