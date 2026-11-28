@@ -1,8 +1,10 @@
 # Cloud-Native Real-Time Chat Application
 
-A high-performance, scalable WebSocket chat application built with **FastAPI** (Python) and deployed on **AWS ECS Fargate**.
+A real-time WebSocket chat application built with **FastAPI** (Python). The live demo is hosted on a single **Amazon EC2 t3.small** in Mumbai at https://65.1.51.172/.
 
-This project serves as a comprehensive reference architecture for building modern, "Cloud-Native" real-time systems. It moves beyond simple monoliths by utilizing a fully serverless and managed AWS stack to handle authentication, persistence, container orchestration, and multi-node synchronization at scale.
+**Current deployment:** EC2, Elastic IP, Nginx, Let's Encrypt HTTPS, Cognito, four DynamoDB tables, and a private S3 attachment bucket. ECS Fargate, ALB, ElastiCache, CloudFront, and CodeBuild are not part of the running site. The sections below describe an earlier proposed scalable architecture. See [the deployment log](DEPLOYMENT_LOG.md) and [the direct EC2 template](deploy/aws-direct-ec2-host.json) for what was actually deployed.
+
+The original reference architecture below explores a multi-node design; the current demo uses a simpler, stoppable EC2 host.
 
 <img width="1200" height="800" alt="Code_Generated_Image" src="https://github.com/user-attachments/assets/18d5bb7d-0746-41b4-b3d7-2ef0d21a23a8" />
 

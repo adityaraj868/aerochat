@@ -1,5 +1,7 @@
 # Deploying to AWS (free-plan friendly)
 
+> This is an earlier CloudFront and Docker deployment proposal. The live Aerochat site uses direct EC2 hosting with Nginx and a Let's Encrypt IP certificate. Follow [DEPLOYMENT_LOG.md](DEPLOYMENT_LOG.md) and [deploy/aws-direct-ec2-host.json](deploy/aws-direct-ec2-host.json) for the actual setup.
+
 **Architecture used here** (chosen to stay cheap on a new AWS account's free credits):
 
 ```
